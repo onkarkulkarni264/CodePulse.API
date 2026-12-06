@@ -21,26 +21,35 @@ namespace CodePulse.API.Repositories.Implementation
             return request;
         }
 
-        public async Task<IEnumerable<Category>> GetAllCategories(string? SearchText = null, string? SortBy = null, string? SortDirection = null, int? PageSize = 5, int? PageNumber = 1)
+        public async Task<IEnumerable<Category>> GetAllCategories(string? SearchText = null, string? SortBy = null, string? SortDirection = null, int? PageSize = null, int? PageNumber = 1)
         {
-            var Categories =  _Context.Categories.AsQueryable();
+            var Categories = _Context.Categories.AsQueryable();
 
-            if (!string.IsNullOrEmpty(SearchText))
+            if (!string.IsNullOrWhiteSpace(SearchText))
             {
-                Categories = Categories.Where(x => (x.Name.Contains(SearchText) || x.URLHandle.Contains(SearchText)));
+                var pattern = $"%{SearchText.Trim()}%";
+                Categories = Categories.Where(x => EF.Functions.ILike(x.Name, pattern) || EF.Functions.ILike(x.URLHandle, pattern));
             }
-            if(string.Equals(SortBy,"Name", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(SortBy, "Name", StringComparison.OrdinalIgnoreCase))
             {
-                Categories = string.Equals(SortDirection, "asc") ? Categories.OrderBy(x => x.Name) : Categories.OrderByDescending(x => x.Name);
+                Categories = string.Equals(SortDirection, "asc", StringComparison.OrdinalIgnoreCase) ? Categories.OrderBy(x => x.Name) : Categories.OrderByDescending(x => x.Name);
             }
-            if (string.Equals(SortBy, "URLHandle", StringComparison.OrdinalIgnoreCase))
+            else if (string.Equals(SortBy, "URLHandle", StringComparison.OrdinalIgnoreCase))
             {
-                Categories = string.Equals(SortDirection, "asc") ? Categories.OrderBy(x => x.URLHandle) : Categories.OrderByDescending(x => x.URLHandle);
+                Categories = string.Equals(SortDirection, "asc", StringComparison.OrdinalIgnoreCase) ? Categories.OrderBy(x => x.URLHandle) : Categories.OrderByDescending(x => x.URLHandle);
+            }
+            else
+            {
+                Categories = Categories.OrderBy(x => x.Name);
             }
 
-            Categories = Categories.Skip(((PageNumber - 1) * PageSize) ?? 0).Take(PageSize ?? 5);
+            if (PageSize.HasValue && PageSize.Value > 0)
+            {
+                var page = PageNumber.HasValue && PageNumber.Value > 0 ? PageNumber.Value : 1;
+                Categories = Categories.Skip((page - 1) * PageSize.Value).Take(PageSize.Value);
+            }
 
-            return Categories;
+            return await Categories.ToListAsync();
         }
 
         public async Task<Category?> GetCategoryByID(Guid id)
@@ -74,9 +83,10 @@ namespace CodePulse.API.Repositories.Implementation
         public async Task<int?> GetCount(string? SearchText = null)
         {
             var categories = _Context.Categories.AsQueryable();
-            if (!string.IsNullOrEmpty(SearchText))
+            if (!string.IsNullOrWhiteSpace(SearchText))
             {
-                categories = categories.Where(x => x.Name.Contains(SearchText) || x.URLHandle.Contains(SearchText));
+                var pattern = $"%{SearchText.Trim()}%";
+                categories = categories.Where(x => EF.Functions.ILike(x.Name, pattern) || EF.Functions.ILike(x.URLHandle, pattern));
             }
             var categoryCount = await categories.CountAsync();
             return categoryCount;

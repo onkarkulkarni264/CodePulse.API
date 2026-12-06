@@ -1,9 +1,7 @@
-using CodePulse.API.Models.Domain;
+using System.Security.Claims;
 using CodePulse.API.Models.DTO;
-using CodePulse.API.Repositories.Implementation;
 using CodePulse.API.Repositories.Interface;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 namespace CodePulse.API.Controllers
@@ -12,85 +10,215 @@ namespace CodePulse.API.Controllers
     [ApiController]
     public class BlogPostsController : ControllerBase
     {
-        private readonly IBlogPostRepository _BlogPostRepository;
-        private readonly ICategoryRepository _CategoryRepository;
-        public BlogPostsController(IBlogPostRepository BlogPostRepository,ICategoryRepository CategoryRepository)
-        {
+        private readonly IBlogPostRepository _blogPostRepository;
+        private readonly ICommentRepository _commentRepository;
 
-            _BlogPostRepository = BlogPostRepository;
-            _CategoryRepository= CategoryRepository;
+        public BlogPostsController(
+            IBlogPostRepository blogPostRepository,
+            ICommentRepository commentRepository)
+        {
+            _blogPostRepository = blogPostRepository;
+            _commentRepository = commentRepository;
         }
+
+        private string? GetCurrentUserId()
+        {
+            return User.FindFirstValue(ClaimTypes.NameIdentifier)
+                ?? User.FindFirstValue(ClaimTypes.Email);
+        }
+
         [HttpPost]
         [Authorize(Roles = "Writer")]
-        //url : {apibaseurl}/api/blogposts
-        public async Task<IActionResult> CreateBlogPost([FromBody] CreateBlogPostsRequestDto CategoryBlogPostsDTO)
+        public async Task<IActionResult> CreateBlogPost([FromBody] CreateBlogPostsRequestDto request)
         {
-           BlogPostsDTO Response = await _BlogPostRepository.createAsync(CategoryBlogPostsDTO);
-           return Ok(Response);
-        }
-        //url : {apibaseurl}/api/blogposts
-        [HttpGet]
-        public async Task<IActionResult> getAllBlogPosts([FromQuery] string? SearchText = null, [FromQuery] string? SortBy = null, [FromQuery] string? SortDirection = null, [FromQuery] int? PageSize = null, [FromQuery] int? PageNumber = null)
-        {
-            var response= await _BlogPostRepository.getAllAsync(SearchText, SortBy, SortDirection, PageSize, PageNumber);
+            var response = await _blogPostRepository.createAsync(request);
             return Ok(response);
         }
+
+        [HttpGet]
+        public async Task<IActionResult> getAllBlogPosts(
+            [FromQuery] string? SearchText = null,
+            [FromQuery] string? SortBy = null,
+            [FromQuery] string? SortDirection = null,
+            [FromQuery] int? PageSize = null,
+            [FromQuery] int? PageNumber = null,
+            [FromQuery] string? category = null,
+            [FromQuery] bool includeHidden = false)
+        {
+            var allowHidden = includeHidden && User.IsInRole("Writer");
+            var response = await _blogPostRepository.getAllAsync(
+                SearchText,
+                SortBy,
+                SortDirection,
+                PageSize,
+                PageNumber,
+                category,
+                allowHidden,
+                GetCurrentUserId());
+            return Ok(response);
+        }
+
         [HttpGet]
         [Route("count")]
-        public async Task<IActionResult> GetCount([FromQuery] string? SearchText = null)
+        public async Task<IActionResult> GetCount(
+            [FromQuery] string? SearchText = null,
+            [FromQuery] string? category = null,
+            [FromQuery] bool includeHidden = false)
         {
-            int? BlogPostsCount = await _BlogPostRepository.GetCount(SearchText);
-            return Ok(BlogPostsCount);
+            var allowHidden = includeHidden && User.IsInRole("Writer");
+            var count = await _blogPostRepository.GetCount(SearchText, category, allowHidden);
+            return Ok(count);
         }
-        //url : {apibaseurl}/api/blogposts/{id}
+
+        [HttpGet]
+        [Route("stats")]
+        [Authorize(Roles = "Writer")]
+        public async Task<IActionResult> GetStats()
+        {
+            var stats = await _blogPostRepository.GetStatsAsync();
+            return Ok(stats);
+        }
+
         [HttpGet]
         [Route("{id:Guid}")]
         public async Task<IActionResult> GetBlogPostById([FromRoute] Guid id)
         {
-            var response = await _BlogPostRepository.GetByIdAsync(id);
-            if(response is null)
+            var response = await _blogPostRepository.GetByIdAsync(id, GetCurrentUserId());
+            if (response is null)
             {
                 return NotFound();
             }
             return Ok(response);
         }
-        //url : {apibaseurl}/api/blogposts/{urlHandle}
+
         [HttpGet]
         [Route("{urlHandle}")]
         public async Task<IActionResult> GetBlogPostByURLHandle([FromRoute] string urlHandle)
         {
-            var response = await _BlogPostRepository.GetByURLHandleAsync(urlHandle);
+            var response = await _blogPostRepository.GetByURLHandleAsync(urlHandle, GetCurrentUserId());
             if (response is null)
             {
                 return NotFound();
             }
             return Ok(response);
         }
-        //PUT : {apibaseurl}/api/blogposts/{id}
+
+        [HttpGet]
+        [Route("{urlHandle}/related")]
+        public async Task<IActionResult> GetRelatedPosts([FromRoute] string urlHandle, [FromQuery] int count = 3)
+        {
+            var safeCount = Math.Clamp(count, 1, 6);
+            var response = await _blogPostRepository.GetRelatedAsync(urlHandle, safeCount, GetCurrentUserId());
+            return Ok(response);
+        }
+
         [HttpPut]
         [Route("{id:Guid}")]
         [Authorize(Roles = "Writer")]
-        public async Task<IActionResult> EditBlogPost([FromRoute] Guid id, [FromBody] UpdateBlogPostsRequestDto UpdateBlogPostsRequestDto)
+        public async Task<IActionResult> EditBlogPost([FromRoute] Guid id, [FromBody] UpdateBlogPostsRequestDto request)
         {
-            var response = await _BlogPostRepository.UpdateBlogPosts(id, UpdateBlogPostsRequestDto);
+            var response = await _blogPostRepository.UpdateBlogPosts(id, request);
             if (response is null)
             {
                 return NotFound();
             }
             return Ok(response);
         }
+
         [HttpDelete]
         [Route("{id:Guid}")]
         [Authorize(Roles = "Writer")]
         public async Task<IActionResult> DeleteBlogPost([FromRoute] Guid id)
         {
-            var response = await _BlogPostRepository.DeleteBlogPost(id);
+            var response = await _blogPostRepository.DeleteBlogPost(id);
             if (response is null)
             {
                 return NotFound();
             }
-            
             return Ok(response);
+        }
+
+        [HttpPost]
+        [Route("{id:Guid}/view")]
+        public async Task<IActionResult> IncrementView([FromRoute] Guid id)
+        {
+            var viewCount = await _blogPostRepository.IncrementViewCountAsync(id);
+            if (viewCount is null)
+            {
+                return NotFound();
+            }
+            return Ok(new { viewCount });
+        }
+
+        [HttpPost]
+        [Route("{id:Guid}/like")]
+        [Authorize]
+        public async Task<IActionResult> ToggleLike([FromRoute] Guid id)
+        {
+            var userId = GetCurrentUserId();
+            if (string.IsNullOrEmpty(userId))
+            {
+                return Unauthorized();
+            }
+
+            var result = await _blogPostRepository.ToggleLikeAsync(id, userId);
+            if (result is null)
+            {
+                return NotFound();
+            }
+            return Ok(result);
+        }
+
+        [HttpGet]
+        [Route("{id:Guid}/comments")]
+        public async Task<IActionResult> GetComments([FromRoute] Guid id)
+        {
+            var comments = await _commentRepository.GetByBlogPostIdAsync(id);
+            return Ok(comments);
+        }
+
+        [HttpPost]
+        [Route("{id:Guid}/comments")]
+        [Authorize]
+        public async Task<IActionResult> AddComment([FromRoute] Guid id, [FromBody] CreateCommentRequestDTO request)
+        {
+            var userId = GetCurrentUserId();
+            var userEmail = User.FindFirstValue(ClaimTypes.Email) ?? "Reader";
+            if (string.IsNullOrEmpty(userId))
+            {
+                return Unauthorized();
+            }
+
+            var comment = await _commentRepository.AddAsync(id, userId, userEmail, request.Description);
+            if (comment is null)
+            {
+                return NotFound();
+            }
+            return Ok(comment);
+        }
+
+        [HttpDelete]
+        [Route("{id:Guid}/comments/{commentId:Guid}")]
+        [Authorize]
+        public async Task<IActionResult> DeleteComment([FromRoute] Guid id, [FromRoute] Guid commentId)
+        {
+            var userId = GetCurrentUserId();
+            if (string.IsNullOrEmpty(userId))
+            {
+                return Unauthorized();
+            }
+
+            var isWriter = User.IsInRole("Writer");
+            var (found, forbidden) = await _commentRepository.DeleteAsync(id, commentId, userId, isWriter);
+            if (!found)
+            {
+                return NotFound();
+            }
+            if (forbidden)
+            {
+                return Forbid();
+            }
+            return NoContent();
         }
     }
 }

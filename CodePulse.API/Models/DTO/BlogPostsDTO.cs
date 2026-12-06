@@ -13,6 +13,10 @@ namespace CodePulse.API.Models.DTO
         public DateTime PublishedDate { get; set; }
         public string Auther { get; set; }
         public bool IsVisible { get; set; }
+        public int ViewCount { get; set; }
+        public int LikesCount { get; set; }
+        public int CommentsCount { get; set; }
+        public bool IsLikedByCurrentUser { get; set; }
         public List<CategoryDTO> Categories { get; set; } = new List<CategoryDTO>();
     }
 }

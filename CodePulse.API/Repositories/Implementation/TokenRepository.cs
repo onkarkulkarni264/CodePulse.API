@@ -19,7 +19,8 @@ namespace CodePulse.API.Repositories.Implementation
         {
             var claims = new List<Claim>
             {
-                new Claim(ClaimTypes.Email, user.Email)
+                new Claim(ClaimTypes.NameIdentifier, user.Id),
+                new Claim(ClaimTypes.Email, user.Email ?? string.Empty)
             };
             claims.AddRange(roles.Select(role => new Claim(ClaimTypes.Role, role)));
 

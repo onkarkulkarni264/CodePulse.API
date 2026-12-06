@@ -11,6 +11,9 @@
         public DateTime PublishedDate { get; set; }
         public string Auther { get; set; }
         public bool IsVisible { get; set; }
-        public ICollection<Category> Categories { get; set; } 
+        public int ViewCount { get; set; } = 0;
+        public ICollection<Category> Categories { get; set; }
+        public ICollection<BlogPostLike> Likes { get; set; } = new List<BlogPostLike>();
+        public ICollection<BlogPostComment> Comments { get; set; } = new List<BlogPostComment>();
     }
 }

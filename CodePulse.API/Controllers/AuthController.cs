@@ -86,24 +86,28 @@ namespace CodePulse.API.Controllers
                         }
                     });
 
-                    _ = Task.Run(async () =>
+                    if (!string.IsNullOrWhiteSpace(request.PhoneNumber))
                     {
-                        using (var scope = _serviceScopeFactory.CreateScope())
+                        var phone = request.PhoneNumber;
+                        _ = Task.Run(async () =>
                         {
-                            var notificationService = scope.ServiceProvider.GetRequiredService<INotificationService>();
-                            var logger = scope.ServiceProvider.GetRequiredService<ILogger<AuthController>>();
-                            logger.LogInformation("[SMS] Background task started for welcome SMS to {PhoneNumber}", request.PhoneNumber);
-                            try
+                            using (var scope = _serviceScopeFactory.CreateScope())
                             {
-                                await notificationService.SendWelcomeSmsAsync(request.PhoneNumber, name);
-                                logger.LogInformation("[SMS] Welcome SMS background task completed successfully for {PhoneNumber}", request.PhoneNumber);
+                                var notificationService = scope.ServiceProvider.GetRequiredService<INotificationService>();
+                                var logger = scope.ServiceProvider.GetRequiredService<ILogger<AuthController>>();
+                                logger.LogInformation("[SMS] Background task started for welcome SMS to {PhoneNumber}", phone);
+                                try
+                                {
+                                    await notificationService.SendWelcomeSmsAsync(phone, name);
+                                    logger.LogInformation("[SMS] Welcome SMS background task completed successfully for {PhoneNumber}", phone);
+                                }
+                                catch (Exception ex)
+                                {
+                                    logger.LogError(ex, "[SMS] Failed to send welcome SMS in background to {PhoneNumber}", phone);
+                                }
                             }
-                            catch (Exception ex)
-                            {
-                                logger.LogError(ex, "[SMS] Failed to send welcome SMS in background to {PhoneNumber}", request.PhoneNumber);
-                            }
-                        }
-                    });
+                        });
+                    }
 
                     return Ok();
                 }

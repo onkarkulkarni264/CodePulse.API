@@ -3,46 +3,31 @@ using CodePulse.API.Models.Domain;
 using CodePulse.API.Models.DTO;
 using CodePulse.API.Repositories.Interface;
 using Microsoft.EntityFrameworkCore;
-using System.Security.Cryptography;
-using CodePulse.API.Repositories.Implementation;
 
 namespace CodePulse.API.Repositories.Implementation
 {
     public class BlogPostRepository : IBlogPostRepository
     {
-        private readonly ApplicationDbContext _Context;
-        public BlogPostRepository(ApplicationDbContext Context)
+        private readonly ApplicationDbContext _context;
+
+        public BlogPostRepository(ApplicationDbContext context)
         {
-            _Context = Context;
+            _context = context;
         }
-        public async Task<BlogPostsDTO> createAsync(CreateBlogPostsRequestDto CategoryBlogPostsDTO)
+
+        private static DateTime NormalizeUtc(DateTime dateTime)
         {
-            var blogPost = new BlogPost
+            return dateTime.Kind switch
             {
-                Title = CategoryBlogPostsDTO.Title,
-                Content = CategoryBlogPostsDTO.Content,
-                FeaturedImageURL = CategoryBlogPostsDTO.FeaturedImageURL,
-                Auther = CategoryBlogPostsDTO.Auther,
-                IsVisible = CategoryBlogPostsDTO.IsVisible,
-                URLHandle = CategoryBlogPostsDTO.URLHandle,
-                ShortDescription = CategoryBlogPostsDTO.ShortDescription,
-                PublishedDate = CategoryBlogPostsDTO.PublishedDate,
-                Categories = new List<Category>()
+                DateTimeKind.Utc => dateTime,
+                DateTimeKind.Local => dateTime.ToUniversalTime(),
+                _ => DateTime.SpecifyKind(dateTime, DateTimeKind.Utc)
             };
-            if (CategoryBlogPostsDTO.Categories != null && CategoryBlogPostsDTO.Categories.Any())
-            {
-                foreach (var category in CategoryBlogPostsDTO.Categories)
-                {
-                    var existingCategory = await _Context.Categories.FindAsync(category);
-                    if (existingCategory != null)
-                    {
-                        blogPost.Categories.Add(existingCategory);
-                    }
-                }
-            }
-            await _Context.BlogPosts.AddAsync(blogPost);
-            await _Context.SaveChangesAsync();
-            var response = new BlogPostsDTO
+        }
+
+        private static BlogPostsDTO MapToDto(BlogPost blogPost, string? currentUserId = null)
+        {
+            return new BlogPostsDTO
             {
                 Id = blogPost.Id,
                 Title = blogPost.Title,
@@ -53,131 +38,78 @@ namespace CodePulse.API.Repositories.Implementation
                 URLHandle = blogPost.URLHandle,
                 ShortDescription = blogPost.ShortDescription,
                 PublishedDate = blogPost.PublishedDate,
-                Categories = blogPost.Categories.Select(X => new CategoryDTO
+                ViewCount = blogPost.ViewCount,
+                LikesCount = blogPost.Likes?.Count ?? 0,
+                CommentsCount = blogPost.Comments?.Count ?? 0,
+                IsLikedByCurrentUser = !string.IsNullOrEmpty(currentUserId) &&
+                    (blogPost.Likes?.Any(l => l.UserId == currentUserId) ?? false),
+                Categories = blogPost.Categories?.Select(x => new CategoryDTO
                 {
-                    Id = X.Id,
-                    Name = X.Name,
-                    URLHandle = X.URLHandle
-                }).ToList()
+                    Id = x.Id,
+                    Name = x.Name,
+                    URLHandle = x.URLHandle
+                }).ToList() ?? new List<CategoryDTO>()
             };
-            return response;
         }
 
-        public async Task<IEnumerable<BlogPostsDTO>> getAllAsync(string? SearchText = null, string? SortBy = null, string? SortDirection = null, int? PageSize = 5, int? PageNumber = 1)
+        private static IQueryable<BlogPostsDTO> ProjectToDto(IQueryable<BlogPost> query, string? currentUserId)
         {
-            var blogPosts = _Context.BlogPosts.Include(X => X.Categories).AsQueryable();
-
-            if (!string.IsNullOrEmpty(SearchText))
+            return query.Select(blogPost => new BlogPostsDTO
             {
-                blogPosts = blogPosts.Where(x => x.Title.Contains(SearchText) || x.ShortDescription.Contains(SearchText));
-            }
-            if (string.Equals(SortBy, "Title", StringComparison.OrdinalIgnoreCase))
-            {
-                blogPosts = string.Equals(SortDirection, "asc") ? blogPosts.OrderBy(x => x.Title) : blogPosts.OrderByDescending(x => x.Title);
-            }
-            if (string.Equals(SortBy, "ShortDescription", StringComparison.OrdinalIgnoreCase))
-            {
-                blogPosts = string.Equals(SortDirection, "asc") ? blogPosts.OrderBy(x => x.ShortDescription) : blogPosts.OrderByDescending(x => x.ShortDescription);
-            }
-
-            blogPosts = blogPosts.Skip(((PageNumber - 1) * PageSize) ?? 0).Take(PageSize ?? 5);
-
-            var result = await blogPosts.ToListAsync();
-            var response = new List<BlogPostsDTO>();
-            foreach (var blogPost in result)
-            {
-                response.Add(new BlogPostsDTO
+                Id = blogPost.Id,
+                Title = blogPost.Title,
+                Content = blogPost.Content,
+                FeaturedImageURL = blogPost.FeaturedImageURL,
+                Auther = blogPost.Auther,
+                IsVisible = blogPost.IsVisible,
+                URLHandle = blogPost.URLHandle,
+                ShortDescription = blogPost.ShortDescription,
+                PublishedDate = blogPost.PublishedDate,
+                ViewCount = blogPost.ViewCount,
+                LikesCount = blogPost.Likes.Count(),
+                CommentsCount = blogPost.Comments.Count(),
+                IsLikedByCurrentUser = !string.IsNullOrEmpty(currentUserId) &&
+                    blogPost.Likes.Any(l => l.UserId == currentUserId),
+                Categories = blogPost.Categories.Select(x => new CategoryDTO
                 {
-                    Id = blogPost.Id,
-                    Title = blogPost.Title,
-                    Content = blogPost.Content,
-                    FeaturedImageURL = blogPost.FeaturedImageURL,
-                    Auther = blogPost.Auther,
-                    IsVisible = blogPost.IsVisible,
-                    URLHandle = blogPost.URLHandle,
-                    ShortDescription = blogPost.ShortDescription,
-                    PublishedDate = blogPost.PublishedDate,
-                    Categories = blogPost.Categories.Select(X => new CategoryDTO
-                    {
-                        Id = X.Id,
-                        Name = X.Name,
-                        URLHandle = X.URLHandle
-                    }).ToList()
-                });
-            }
-            return response;
+                    Id = x.Id,
+                    Name = x.Name,
+                    URLHandle = x.URLHandle
+                }).ToList()
+            });
         }
 
-        public async Task<int?> GetCount(string? SearchText = null)
+        private IQueryable<BlogPost> BuildFilteredQuery(string? searchText, string? categoryHandle, bool includeHidden)
         {
-            var blogPosts = _Context.BlogPosts.AsQueryable();
-            if (!string.IsNullOrEmpty(SearchText))
+            var query = _context.BlogPosts.AsQueryable();
+
+            if (!includeHidden)
             {
-                blogPosts = blogPosts.Where(x => x.Title.Contains(SearchText) || x.ShortDescription.Contains(SearchText));
+                query = query.Where(x => x.IsVisible);
             }
-            var blogPostCount = await blogPosts.CountAsync();
-            return blogPostCount;
+
+            if (!string.IsNullOrWhiteSpace(searchText))
+            {
+                var pattern = $"%{searchText.Trim()}%";
+                query = query.Where(x =>
+                    EF.Functions.ILike(x.Title, pattern) ||
+                    EF.Functions.ILike(x.ShortDescription, pattern) ||
+                    EF.Functions.ILike(x.Auther, pattern));
+            }
+
+            if (!string.IsNullOrWhiteSpace(categoryHandle))
+            {
+                var handle = categoryHandle.Trim().ToLower();
+                query = query.Where(x => x.Categories.Any(c => c.URLHandle.ToLower() == handle));
+            }
+
+            return query;
         }
 
-        public async Task<BlogPostsDTO?> GetByIdAsync(Guid id)
-        {
-            var blogPostById = await _Context.BlogPosts.Include(X => X.Categories).FirstOrDefaultAsync(c => c.Id == id);
-            BlogPostsDTO? response = null;
-            if (blogPostById is not null)
-            {
-                response = new BlogPostsDTO
-                {
-                    Id = blogPostById.Id,
-                    Title = blogPostById.Title,
-                    Content = blogPostById.Content,
-                    FeaturedImageURL = blogPostById.FeaturedImageURL,
-                    Auther = blogPostById.Auther,
-                    IsVisible = blogPostById.IsVisible,
-                    URLHandle = blogPostById.URLHandle,
-                    ShortDescription = blogPostById.ShortDescription,
-                    PublishedDate = blogPostById.PublishedDate,
-                    Categories = blogPostById.Categories.Select(X => new CategoryDTO
-                    {
-                        Id = X.Id,
-                        Name = X.Name,
-                        URLHandle = X.URLHandle
-                    }).ToList()
-                };
-            }
-            return response;
-        }
-        public async Task<BlogPostsDTO?> GetByURLHandleAsync(string urlHandle)
-        {
-            var blogPostById = await _Context.BlogPosts.Include(X => X.Categories).FirstOrDefaultAsync(c => c.URLHandle == urlHandle);
-            BlogPostsDTO? response = null;
-            if (blogPostById is not null)
-            {
-                response = new BlogPostsDTO
-                {
-                    Id = blogPostById.Id,
-                    Title = blogPostById.Title,
-                    Content = blogPostById.Content,
-                    FeaturedImageURL = blogPostById.FeaturedImageURL,
-                    Auther = blogPostById.Auther,
-                    IsVisible = blogPostById.IsVisible,
-                    URLHandle = blogPostById.URLHandle,
-                    ShortDescription = blogPostById.ShortDescription,
-                    PublishedDate = blogPostById.PublishedDate,
-                    Categories = blogPostById.Categories.Select(X => new CategoryDTO
-                    {
-                        Id = X.Id,
-                        Name = X.Name,
-                        URLHandle = X.URLHandle
-                    }).ToList()
-                };
-            }
-            return response;
-        }
-        public async Task<BlogPostsDTO?> UpdateBlogPosts(Guid id, UpdateBlogPostsRequestDto request)
+        public async Task<BlogPostsDTO> createAsync(CreateBlogPostsRequestDto request)
         {
             var blogPost = new BlogPost
             {
-                Id = id,
                 Title = request.Title,
                 Content = request.Content,
                 FeaturedImageURL = request.FeaturedImageURL,
@@ -185,85 +117,234 @@ namespace CodePulse.API.Repositories.Implementation
                 IsVisible = request.IsVisible,
                 URLHandle = request.URLHandle,
                 ShortDescription = request.ShortDescription,
-                PublishedDate = request.PublishedDate,
+                PublishedDate = NormalizeUtc(request.PublishedDate),
                 Categories = new List<Category>()
             };
-            foreach(Guid Id in request.Categories)
+
+            if (request.Categories != null && request.Categories.Any())
             {
-                var ExistingCategory = await _Context.Categories.FindAsync(Id);
-                if (ExistingCategory is not null)
+                foreach (var categoryId in request.Categories)
                 {
-                    blogPost.Categories.Add(ExistingCategory);
+                    var existingCategory = await _context.Categories.FindAsync(categoryId);
+                    if (existingCategory != null)
+                    {
+                        blogPost.Categories.Add(existingCategory);
+                    }
                 }
             }
 
-            var  ExistingblogPosts = await _Context.BlogPosts.Include(X => X.Categories).FirstOrDefaultAsync(c => c.Id == blogPost.Id);
-            if ( ExistingblogPosts is not null)
-            {
-                // Update blog Post
-                _Context.Entry(ExistingblogPosts).CurrentValues.SetValues(blogPost);
-                //Update Categories
-                ExistingblogPosts.Categories = blogPost.Categories;
-
-                await _Context.SaveChangesAsync();
-
-                var response = new BlogPostsDTO
-                {
-                    Title = blogPost.Title,
-                    Content = blogPost.Content,
-                    FeaturedImageURL = blogPost.FeaturedImageURL,
-                    Auther = blogPost.Auther,
-                    IsVisible = blogPost.IsVisible,
-                    URLHandle = blogPost.URLHandle,
-                    ShortDescription = blogPost.ShortDescription,
-                    PublishedDate = blogPost.PublishedDate,
-                    Categories = blogPost.Categories.Select(X => new CategoryDTO
-                    {
-                        Id = X.Id,
-                        Name = X.Name,
-                        URLHandle = X.URLHandle
-                    }).ToList()
-                };
-                return response;
-            }
-            return null;
+            await _context.BlogPosts.AddAsync(blogPost);
+            await _context.SaveChangesAsync();
+            return MapToDto(blogPost);
         }
-        public async Task<List<BlogPostsDTO?>> DeleteBlogPost(Guid id)
+
+        public async Task<IEnumerable<BlogPostsDTO>> getAllAsync(
+            string? SearchText = null,
+            string? SortBy = null,
+            string? SortDirection = null,
+            int? PageSize = 5,
+            int? PageNumber = 1,
+            string? categoryHandle = null,
+            bool includeHidden = false,
+            string? currentUserId = null)
         {
-            var existingBlogPost = await _Context.BlogPosts.FirstOrDefaultAsync(c => c.Id == id);
+            var blogPosts = BuildFilteredQuery(SearchText, categoryHandle, includeHidden);
+            var isAsc = string.Equals(SortDirection, "asc", StringComparison.OrdinalIgnoreCase);
+
+            if (string.Equals(SortBy, "Title", StringComparison.OrdinalIgnoreCase))
+            {
+                blogPosts = isAsc ? blogPosts.OrderBy(x => x.Title) : blogPosts.OrderByDescending(x => x.Title);
+            }
+            else if (string.Equals(SortBy, "ShortDescription", StringComparison.OrdinalIgnoreCase))
+            {
+                blogPosts = isAsc ? blogPosts.OrderBy(x => x.ShortDescription) : blogPosts.OrderByDescending(x => x.ShortDescription);
+            }
+            else if (string.Equals(SortBy, "ViewCount", StringComparison.OrdinalIgnoreCase))
+            {
+                blogPosts = isAsc ? blogPosts.OrderBy(x => x.ViewCount) : blogPosts.OrderByDescending(x => x.ViewCount);
+            }
+            else if (string.Equals(SortBy, "PublishedDate", StringComparison.OrdinalIgnoreCase))
+            {
+                blogPosts = isAsc ? blogPosts.OrderBy(x => x.PublishedDate) : blogPosts.OrderByDescending(x => x.PublishedDate);
+            }
+            else
+            {
+                blogPosts = blogPosts.OrderByDescending(x => x.PublishedDate);
+            }
+
+            var pageSize = PageSize ?? 5;
+            var pageNumber = PageNumber.HasValue && PageNumber.Value > 0 ? PageNumber.Value : 1;
+            blogPosts = blogPosts.Skip((pageNumber - 1) * pageSize).Take(pageSize);
+
+            return await ProjectToDto(blogPosts, currentUserId).ToListAsync();
+        }
+
+        public async Task<int?> GetCount(string? SearchText = null, string? categoryHandle = null, bool includeHidden = false)
+        {
+            var blogPosts = BuildFilteredQuery(SearchText, categoryHandle, includeHidden);
+            return await blogPosts.CountAsync();
+        }
+
+        public async Task<BlogPostsDTO?> GetByIdAsync(Guid id, string? currentUserId = null)
+        {
+            return await ProjectToDto(
+                _context.BlogPosts.Where(c => c.Id == id),
+                currentUserId
+            ).FirstOrDefaultAsync();
+        }
+
+        public async Task<BlogPostsDTO?> GetByURLHandleAsync(string urlHandle, string? currentUserId = null)
+        {
+            return await ProjectToDto(
+                _context.BlogPosts.Where(c => c.URLHandle == urlHandle),
+                currentUserId
+            ).FirstOrDefaultAsync();
+        }
+
+        public async Task<BlogPostsDTO?> UpdateBlogPosts(Guid id, UpdateBlogPostsRequestDto request)
+        {
+            var existingBlogPost = await _context.BlogPosts
+                .Include(x => x.Categories)
+                .Include(x => x.Likes)
+                .Include(x => x.Comments)
+                .FirstOrDefaultAsync(c => c.Id == id);
+
             if (existingBlogPost is null)
             {
                 return null;
-
             }
-            _Context.BlogPosts.Remove(existingBlogPost);
-            await _Context.SaveChangesAsync();
 
-            var blogPosts = await _Context.BlogPosts.Include(X => X.Categories).ToListAsync();
-            var response = new List<BlogPostsDTO?>();
-            foreach (var blogPost in blogPosts)
+            existingBlogPost.Title = request.Title;
+            existingBlogPost.Content = request.Content;
+            existingBlogPost.FeaturedImageURL = request.FeaturedImageURL;
+            existingBlogPost.Auther = request.Auther;
+            existingBlogPost.IsVisible = request.IsVisible;
+            existingBlogPost.URLHandle = request.URLHandle;
+            existingBlogPost.ShortDescription = request.ShortDescription;
+            existingBlogPost.PublishedDate = NormalizeUtc(request.PublishedDate);
+
+            existingBlogPost.Categories.Clear();
+            foreach (var categoryId in request.Categories)
             {
-                response.Add(new BlogPostsDTO
+                var existingCategory = await _context.Categories.FindAsync(categoryId);
+                if (existingCategory is not null)
                 {
-                    Id = blogPost.Id,
-                    Title = blogPost.Title,
-                    Content = blogPost.Content,
-                    FeaturedImageURL = blogPost.FeaturedImageURL,
-                    Auther = blogPost.Auther,
-                    IsVisible = blogPost.IsVisible,
-                    URLHandle = blogPost.URLHandle,
-                    ShortDescription = blogPost.ShortDescription,
-                    PublishedDate = blogPost.PublishedDate,
-                    Categories = blogPost.Categories.Select(X => new CategoryDTO
-                    {
-                        Id = X.Id,
-                        Name = X.Name,
-                        URLHandle = X.URLHandle
-                    }).ToList()
-                });
+                    existingBlogPost.Categories.Add(existingCategory);
+                }
             }
-            
-            return response;
+
+            await _context.SaveChangesAsync();
+            return MapToDto(existingBlogPost);
+        }
+
+        public async Task<List<BlogPostsDTO?>> DeleteBlogPost(Guid id)
+        {
+            var existingBlogPost = await _context.BlogPosts.FirstOrDefaultAsync(c => c.Id == id);
+            if (existingBlogPost is null)
+            {
+                return null!;
+            }
+
+            _context.BlogPosts.Remove(existingBlogPost);
+            await _context.SaveChangesAsync();
+
+            var posts = await ProjectToDto(_context.BlogPosts.OrderByDescending(x => x.PublishedDate), null).ToListAsync();
+            return posts.Cast<BlogPostsDTO?>().ToList();
+        }
+
+        public async Task<int?> IncrementViewCountAsync(Guid id)
+        {
+            var blogPost = await _context.BlogPosts.FirstOrDefaultAsync(x => x.Id == id);
+            if (blogPost is null)
+            {
+                return null;
+            }
+
+            blogPost.ViewCount += 1;
+            await _context.SaveChangesAsync();
+            return blogPost.ViewCount;
+        }
+
+        public async Task<LikeResponseDTO?> ToggleLikeAsync(Guid blogPostId, string userId)
+        {
+            var postExists = await _context.BlogPosts.AnyAsync(x => x.Id == blogPostId);
+            if (!postExists)
+            {
+                return null;
+            }
+
+            var existingLike = await _context.BlogPostLikes
+                .FirstOrDefaultAsync(l => l.BlogPostId == blogPostId && l.UserId == userId);
+
+            bool isLiked;
+            if (existingLike is not null)
+            {
+                _context.BlogPostLikes.Remove(existingLike);
+                isLiked = false;
+            }
+            else
+            {
+                await _context.BlogPostLikes.AddAsync(new BlogPostLike
+                {
+                    BlogPostId = blogPostId,
+                    UserId = userId,
+                    CreatedAt = DateTime.UtcNow
+                });
+                isLiked = true;
+            }
+
+            await _context.SaveChangesAsync();
+            var likesCount = await _context.BlogPostLikes.CountAsync(l => l.BlogPostId == blogPostId);
+
+            return new LikeResponseDTO
+            {
+                LikesCount = likesCount,
+                IsLiked = isLiked
+            };
+        }
+
+        public async Task<IEnumerable<BlogPostsDTO>> GetRelatedAsync(string urlHandle, int count = 3, string? currentUserId = null)
+        {
+            var currentPost = await _context.BlogPosts
+                .Include(p => p.Categories)
+                .FirstOrDefaultAsync(p => p.URLHandle == urlHandle);
+
+            if (currentPost is null)
+            {
+                return Enumerable.Empty<BlogPostsDTO>();
+            }
+
+            var categoryIds = currentPost.Categories.Select(c => c.Id).ToList();
+            if (!categoryIds.Any())
+            {
+                return Enumerable.Empty<BlogPostsDTO>();
+            }
+
+            var relatedQuery = _context.BlogPosts
+                .Where(p => p.IsVisible && p.Id != currentPost.Id && p.Categories.Any(c => categoryIds.Contains(c.Id)))
+                .OrderByDescending(p => p.PublishedDate)
+                .Take(count);
+
+            return await ProjectToDto(relatedQuery, currentUserId).ToListAsync();
+        }
+
+        public async Task<BlogPostStatsDTO> GetStatsAsync()
+        {
+            var totalPosts = await _context.BlogPosts.CountAsync();
+            var publishedPosts = await _context.BlogPosts.CountAsync(p => p.IsVisible);
+            var totalViews = await _context.BlogPosts.SumAsync(p => (int?)p.ViewCount) ?? 0;
+            var totalLikes = await _context.BlogPostLikes.CountAsync();
+            var totalComments = await _context.BlogPostComments.CountAsync();
+
+            return new BlogPostStatsDTO
+            {
+                TotalPosts = totalPosts,
+                PublishedPosts = publishedPosts,
+                DraftPosts = totalPosts - publishedPosts,
+                TotalViews = totalViews,
+                TotalLikes = totalLikes,
+                TotalComments = totalComments
+            };
         }
     }
 }
