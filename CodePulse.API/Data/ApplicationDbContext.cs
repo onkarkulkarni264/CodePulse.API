@@ -13,10 +13,18 @@ namespace CodePulse.API.Data
         public DbSet<BlogImage> BlogImages { get; set; }
         public DbSet<BlogPostLike> BlogPostLikes { get; set; }
         public DbSet<BlogPostComment> BlogPostComments { get; set; }
+        public DbSet<AspNetUserProfile> AspNetUserProfiles { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+
+            // BlogPost configuration
+            modelBuilder.Entity<BlogPost>(entity =>
+            {
+                entity.HasIndex(p => p.URLHandle).IsUnique();
+                entity.HasIndex(p => p.AuthorId);
+            });
 
             modelBuilder.Entity<BlogPostLike>(entity =>
             {
@@ -33,6 +41,12 @@ namespace CodePulse.API.Data
                     .WithMany(p => p.Comments)
                     .HasForeignKey(c => c.BlogPostId)
                     .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // AspNetUserProfile configuration
+            modelBuilder.Entity<AspNetUserProfile>(entity =>
+            {
+                entity.HasKey(p => p.UserId);
             });
         }
     }

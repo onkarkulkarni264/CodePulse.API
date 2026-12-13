@@ -28,10 +28,15 @@ namespace CodePulse.API.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "Writer")]
-        public async Task<IActionResult> CreateBlogPost([FromBody] CreateBlogPostsRequestDto request)
+        [Authorize(Roles = "Reader")]
+        public async Task<IActionResult> CreateBlogPost([FromBody] CreateBlogPostRequestDto request)
         {
-            var response = await _blogPostRepository.createAsync(request);
+            var userId = GetCurrentUserId();
+            if (string.IsNullOrEmpty(userId))
+                return Unauthorized();
+
+            var isAdmin = User.IsInRole("Writer");
+            var response = await _blogPostRepository.createAsync(request, userId, isAdmin);
             return Ok(response);
         }
 
@@ -80,6 +85,29 @@ namespace CodePulse.API.Controllers
         }
 
         [HttpGet]
+        [Route("my-posts")]
+        [Authorize(Roles = "Reader")]
+        public async Task<IActionResult> GetMyPosts(
+            [FromQuery] int pageNumber = 1,
+            [FromQuery] int pageSize = 10)
+        {
+            var userId = GetCurrentUserId();
+            if (string.IsNullOrEmpty(userId))
+                return Unauthorized();
+
+            var posts = await _blogPostRepository.GetMyPostsAsync(userId, pageSize, pageNumber);
+            var totalCount = await _blogPostRepository.GetCount(includeHidden: true, authorId: userId) ?? 0;
+
+            return Ok(new PaginatedBlogPostResponseDto
+            {
+                Data = posts,
+                TotalCount = totalCount,
+                PageNumber = pageNumber,
+                PageSize = pageSize
+            });
+        }
+
+        [HttpGet]
         [Route("{id:Guid}")]
         public async Task<IActionResult> GetBlogPostById([FromRoute] Guid id)
         {
@@ -114,28 +142,53 @@ namespace CodePulse.API.Controllers
 
         [HttpPut]
         [Route("{id:Guid}")]
-        [Authorize(Roles = "Writer")]
-        public async Task<IActionResult> EditBlogPost([FromRoute] Guid id, [FromBody] UpdateBlogPostsRequestDto request)
+        [Authorize(Roles = "Reader")]
+        public async Task<IActionResult> EditBlogPost([FromRoute] Guid id, [FromBody] UpdateBlogPostRequestDto request)
         {
-            var response = await _blogPostRepository.UpdateBlogPosts(id, request);
-            if (response is null)
-            {
-                return NotFound();
-            }
+            var userId = GetCurrentUserId();
+            if (string.IsNullOrEmpty(userId))
+                return Unauthorized();
+
+            var post = await _blogPostRepository.GetPostEntityAsync(id);
+            if (post is null)
+                return NotFound(new { message = "Post not found" });
+
+            var isAdmin = User.IsInRole("Writer");
+            if (!isAdmin && post.AuthorId != userId)
+                return Forbid("You can only edit your own posts");
+
+            var response = await _blogPostRepository.UpdateBlogPosts(id, request, isAdmin);
             return Ok(response);
         }
 
         [HttpDelete]
         [Route("{id:Guid}")]
-        [Authorize(Roles = "Writer")]
+        [Authorize(Roles = "Reader")]
         public async Task<IActionResult> DeleteBlogPost([FromRoute] Guid id)
         {
-            var response = await _blogPostRepository.DeleteBlogPost(id);
-            if (response is null)
+            var userId = GetCurrentUserId();
+            if (string.IsNullOrEmpty(userId))
+                return Unauthorized();
+
+            var isAdmin = User.IsInRole("Writer");
+            var success = await _blogPostRepository.DeleteBlogPostAsync(id, userId, isAdmin);
+
+            if (!success)
             {
-                return NotFound();
+                var post = await _blogPostRepository.GetPostEntityAsync(id);
+                if (post is null)
+                    return NotFound(new { message = "Post not found" });
+
+                if (post.AuthorId != userId && !isAdmin)
+                    return Forbid("You can only delete your own posts");
+
+                if (!isAdmin && post.Status == Models.Enums.PostStatus.Published)
+                    return BadRequest(new { message = "Cannot delete published posts. Please contact an admin for assistance." });
+
+                return BadRequest(new { message = "Post cannot be deleted" });
             }
-            return Ok(response);
+
+            return Ok(new { message = "Post deleted successfully" });
         }
 
         [HttpPost]

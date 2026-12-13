@@ -1,4 +1,5 @@
 ﻿using CodePulse.API.Models.Domain;
+using CodePulse.API.Models.Enums;
 
 namespace CodePulse.API.Models.DTO
 {
@@ -12,6 +13,9 @@ namespace CodePulse.API.Models.DTO
         public string URLHandle { get; set; }
         public DateTime PublishedDate { get; set; }
         public string Auther { get; set; }
+        public string AuthorId { get; set; } = string.Empty;
+        public PostStatus Status { get; set; }
+        public string RejectionReason { get; set; } = string.Empty;
         public bool IsVisible { get; set; }
         public int ViewCount { get; set; }
         public int LikesCount { get; set; }

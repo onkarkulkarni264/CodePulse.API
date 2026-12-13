@@ -159,5 +159,117 @@ namespace CodePulse.API.Services
                 formData);
             response.EnsureSuccessStatusCode();
         }
+
+        public async Task SendPostApprovedEmailAsync(string email, string postTitle, string postUrl)
+        {
+            _logger.LogInformation("Attempting to send post approved email to {Email} for post {PostTitle}...", email, postTitle);
+
+            var resendApiKey = _configuration["Resend:ApiKey"];
+            var fromEmail = _configuration["Resend:FromEmail"] ?? "CodePulse <onboarding@resend.dev>";
+
+            if (string.IsNullOrWhiteSpace(resendApiKey))
+            {
+                _logger.LogError("Resend API key is not configured.");
+                return;
+            }
+
+            var subject = $"Your post '{postTitle}' has been approved!";
+            var htmlBody = $@"
+                <h1>Post Approved ✅</h1>
+                <p>Great news! Your blog post <strong>{postTitle}</strong> has been approved and published.</p>
+                <p><a href='{postUrl}' style='background-color: #007bff; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px;'>View Post</a></p>
+                <p>Thank you for contributing to CodePulse!</p>
+                <p>Happy blogging,<br/>The CodePulse Team</p>
+            ";
+
+            try
+            {
+                var client = _httpClientFactory.CreateClient();
+                client.DefaultRequestHeaders.Add("Authorization", $"Bearer {resendApiKey}");
+
+                var payload = new
+                {
+                    from = fromEmail,
+                    to = email,
+                    subject = subject,
+                    html = htmlBody
+                };
+
+                var json = System.Text.Json.JsonSerializer.Serialize(payload);
+                var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+                var response = await client.PostAsync("https://api.resend.com/emails", content);
+                if (response.IsSuccessStatusCode)
+                {
+                    _logger.LogInformation("Post approved email sent successfully to {Email}", email);
+                }
+                else
+                {
+                    var errorContent = await response.Content.ReadAsStringAsync();
+                    _logger.LogError("Failed to send post approved email to {Email}: {StatusCode} {Error}", email, response.StatusCode, errorContent);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError("Exception occurred while sending post approved email: {Exception}", ex.Message);
+            }
+        }
+
+        public async Task SendPostRejectedEmailAsync(string email, string postTitle, string rejectionReason)
+        {
+            _logger.LogInformation("Attempting to send post rejected email to {Email} for post {PostTitle}...", email, postTitle);
+
+            var resendApiKey = _configuration["Resend:ApiKey"];
+            var fromEmail = _configuration["Resend:FromEmail"] ?? "CodePulse <onboarding@resend.dev>";
+
+            if (string.IsNullOrWhiteSpace(resendApiKey))
+            {
+                _logger.LogError("Resend API key is not configured.");
+                return;
+            }
+
+            var subject = $"Your post '{postTitle}' needs revision";
+            var htmlBody = $@"
+                <h1>Post Rejected ⚠️</h1>
+                <p>Unfortunately, your blog post <strong>{postTitle}</strong> was not approved for publishing.</p>
+                <h3>Reason:</h3>
+                <p>{rejectionReason}</p>
+                <p>Please review the feedback and feel free to revise and resubmit your post. Our team is here to help!</p>
+                <p>Questions? Contact our support team.</p>
+                <p>Best regards,<br/>The CodePulse Team</p>
+            ";
+
+            try
+            {
+                var client = _httpClientFactory.CreateClient();
+                client.DefaultRequestHeaders.Add("Authorization", $"Bearer {resendApiKey}");
+
+                var payload = new
+                {
+                    from = fromEmail,
+                    to = email,
+                    subject = subject,
+                    html = htmlBody
+                };
+
+                var json = System.Text.Json.JsonSerializer.Serialize(payload);
+                var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+                var response = await client.PostAsync("https://api.resend.com/emails", content);
+                if (response.IsSuccessStatusCode)
+                {
+                    _logger.LogInformation("Post rejected email sent successfully to {Email}", email);
+                }
+                else
+                {
+                    var errorContent = await response.Content.ReadAsStringAsync();
+                    _logger.LogError("Failed to send post rejected email to {Email}: {StatusCode} {Error}", email, response.StatusCode, errorContent);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError("Exception occurred while sending post rejected email: {Exception}", ex.Message);
+            }
+        }
     }
 }

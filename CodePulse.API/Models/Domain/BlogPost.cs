@@ -1,4 +1,6 @@
-﻿namespace CodePulse.API.Models.Domain
+﻿using CodePulse.API.Models.Enums;
+
+namespace CodePulse.API.Models.Domain
 {
     public class BlogPost
     {
@@ -9,7 +11,10 @@
         public string FeaturedImageURL { get; set; }
         public string URLHandle { get; set; }
         public DateTime PublishedDate { get; set; }
-        public string Auther { get; set; }
+        public string AuthorId { get; set; } = string.Empty;
+        public PostStatus Status { get; set; } = PostStatus.Draft;
+        public string RejectionReason { get; set; } = string.Empty;
+        public DateTime UpdatedDate { get; set; } = DateTime.UtcNow;
         public bool IsVisible { get; set; }
         public int ViewCount { get; set; } = 0;
         public ICollection<Category> Categories { get; set; }

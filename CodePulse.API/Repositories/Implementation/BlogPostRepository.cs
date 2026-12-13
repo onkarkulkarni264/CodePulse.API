@@ -1,6 +1,7 @@
 using CodePulse.API.Data;
 using CodePulse.API.Models.Domain;
 using CodePulse.API.Models.DTO;
+using CodePulse.API.Models.Enums;
 using CodePulse.API.Repositories.Interface;
 using Microsoft.EntityFrameworkCore;
 
@@ -33,7 +34,10 @@ namespace CodePulse.API.Repositories.Implementation
                 Title = blogPost.Title,
                 Content = blogPost.Content,
                 FeaturedImageURL = blogPost.FeaturedImageURL,
-                Auther = blogPost.Auther,
+                Auther = string.Empty,
+                AuthorId = blogPost.AuthorId,
+                Status = blogPost.Status,
+                RejectionReason = blogPost.RejectionReason,
                 IsVisible = blogPost.IsVisible,
                 URLHandle = blogPost.URLHandle,
                 ShortDescription = blogPost.ShortDescription,
@@ -60,7 +64,10 @@ namespace CodePulse.API.Repositories.Implementation
                 Title = blogPost.Title,
                 Content = blogPost.Content,
                 FeaturedImageURL = blogPost.FeaturedImageURL,
-                Auther = blogPost.Auther,
+                Auther = string.Empty,
+                AuthorId = blogPost.AuthorId,
+                Status = blogPost.Status,
+                RejectionReason = blogPost.RejectionReason,
                 IsVisible = blogPost.IsVisible,
                 URLHandle = blogPost.URLHandle,
                 ShortDescription = blogPost.ShortDescription,
@@ -79,13 +86,28 @@ namespace CodePulse.API.Repositories.Implementation
             });
         }
 
-        private IQueryable<BlogPost> BuildFilteredQuery(string? searchText, string? categoryHandle, bool includeHidden)
+        private IQueryable<BlogPost> BuildFilteredQuery(
+            string? searchText,
+            string? categoryHandle,
+            bool includeHidden,
+            PostStatus? status = null,
+            string? authorId = null)
         {
             var query = _context.BlogPosts.AsQueryable();
 
             if (!includeHidden)
             {
-                query = query.Where(x => x.IsVisible);
+                query = query.Where(x => x.IsVisible && x.Status == PostStatus.Published);
+            }
+
+            if (status.HasValue)
+            {
+                query = query.Where(x => x.Status == status.Value);
+            }
+
+            if (!string.IsNullOrWhiteSpace(authorId))
+            {
+                query = query.Where(x => x.AuthorId == authorId);
             }
 
             if (!string.IsNullOrWhiteSpace(searchText))
@@ -93,8 +115,7 @@ namespace CodePulse.API.Repositories.Implementation
                 var pattern = $"%{searchText.Trim()}%";
                 query = query.Where(x =>
                     EF.Functions.ILike(x.Title, pattern) ||
-                    EF.Functions.ILike(x.ShortDescription, pattern) ||
-                    EF.Functions.ILike(x.Auther, pattern));
+                    EF.Functions.ILike(x.ShortDescription, pattern));
             }
 
             if (!string.IsNullOrWhiteSpace(categoryHandle))
@@ -106,24 +127,26 @@ namespace CodePulse.API.Repositories.Implementation
             return query;
         }
 
-        public async Task<BlogPostsDTO> createAsync(CreateBlogPostsRequestDto request)
+        public async Task<BlogPostsDTO> createAsync(CreateBlogPostRequestDto request, string authorId, bool isAdmin = false)
         {
             var blogPost = new BlogPost
             {
                 Title = request.Title,
                 Content = request.Content,
                 FeaturedImageURL = request.FeaturedImageURL,
-                Auther = request.Auther,
-                IsVisible = request.IsVisible,
+                AuthorId = authorId,
+                IsVisible = true,
                 URLHandle = request.URLHandle,
                 ShortDescription = request.ShortDescription,
-                PublishedDate = NormalizeUtc(request.PublishedDate),
+                PublishedDate = DateTime.UtcNow,
+                Status = isAdmin ? PostStatus.Published : PostStatus.PendingReview,
+                UpdatedDate = DateTime.UtcNow,
                 Categories = new List<Category>()
             };
 
-            if (request.Categories != null && request.Categories.Any())
+            if (request.CategoryIds != null && request.CategoryIds.Any())
             {
-                foreach (var categoryId in request.Categories)
+                foreach (var categoryId in request.CategoryIds)
                 {
                     var existingCategory = await _context.Categories.FindAsync(categoryId);
                     if (existingCategory != null)
@@ -146,9 +169,12 @@ namespace CodePulse.API.Repositories.Implementation
             int? PageNumber = 1,
             string? categoryHandle = null,
             bool includeHidden = false,
-            string? currentUserId = null)
+            string? currentUserId = null,
+            PostStatus? status = null,
+            string? authorId = null)
         {
-            var blogPosts = BuildFilteredQuery(SearchText, categoryHandle, includeHidden);
+            var blogPosts = BuildFilteredQuery(SearchText, categoryHandle, includeHidden, status, authorId);
+
             var isAsc = string.Equals(SortDirection, "asc", StringComparison.OrdinalIgnoreCase);
 
             if (string.Equals(SortBy, "Title", StringComparison.OrdinalIgnoreCase))
@@ -179,10 +205,24 @@ namespace CodePulse.API.Repositories.Implementation
             return await ProjectToDto(blogPosts, currentUserId).ToListAsync();
         }
 
-        public async Task<int?> GetCount(string? SearchText = null, string? categoryHandle = null, bool includeHidden = false)
+        public async Task<int?> GetCount(
+            string? SearchText = null,
+            string? categoryHandle = null,
+            bool includeHidden = false,
+            PostStatus? status = null,
+            string? authorId = null)
         {
-            var blogPosts = BuildFilteredQuery(SearchText, categoryHandle, includeHidden);
+            var blogPosts = BuildFilteredQuery(SearchText, categoryHandle, includeHidden, status, authorId);
             return await blogPosts.CountAsync();
+        }
+
+        public async Task<BlogPost?> GetPostEntityAsync(Guid id)
+        {
+            return await _context.BlogPosts
+                .Include(p => p.Categories)
+                .Include(p => p.Likes)
+                .Include(p => p.Comments)
+                .FirstOrDefaultAsync(p => p.Id == id);
         }
 
         public async Task<BlogPostsDTO?> GetByIdAsync(Guid id, string? currentUserId = null)
@@ -201,7 +241,7 @@ namespace CodePulse.API.Repositories.Implementation
             ).FirstOrDefaultAsync();
         }
 
-        public async Task<BlogPostsDTO?> UpdateBlogPosts(Guid id, UpdateBlogPostsRequestDto request)
+        public async Task<BlogPostsDTO?> UpdateBlogPosts(Guid id, UpdateBlogPostRequestDto request, bool isAdmin = false)
         {
             var existingBlogPost = await _context.BlogPosts
                 .Include(x => x.Categories)
@@ -217,14 +257,17 @@ namespace CodePulse.API.Repositories.Implementation
             existingBlogPost.Title = request.Title;
             existingBlogPost.Content = request.Content;
             existingBlogPost.FeaturedImageURL = request.FeaturedImageURL;
-            existingBlogPost.Auther = request.Auther;
-            existingBlogPost.IsVisible = request.IsVisible;
             existingBlogPost.URLHandle = request.URLHandle;
             existingBlogPost.ShortDescription = request.ShortDescription;
-            existingBlogPost.PublishedDate = NormalizeUtc(request.PublishedDate);
+            existingBlogPost.UpdatedDate = DateTime.UtcNow;
+            if (!isAdmin && (existingBlogPost.Status == PostStatus.Published || existingBlogPost.Status == PostStatus.Rejected))
+            {
+                existingBlogPost.Status = PostStatus.PendingReview;
+                existingBlogPost.RejectionReason = string.Empty;
+            }
 
             existingBlogPost.Categories.Clear();
-            foreach (var categoryId in request.Categories)
+            foreach (var categoryId in request.CategoryIds)
             {
                 var existingCategory = await _context.Categories.FindAsync(categoryId);
                 if (existingCategory is not null)
@@ -237,19 +280,52 @@ namespace CodePulse.API.Repositories.Implementation
             return MapToDto(existingBlogPost);
         }
 
+        public async Task<bool> DeleteBlogPostAsync(Guid id, string userId, bool isAdmin)
+        {
+            var existingBlogPost = await _context.BlogPosts.FirstOrDefaultAsync(p => p.Id == id);
+            if (existingBlogPost is null)
+                return false;
+
+            if (!isAdmin && existingBlogPost.AuthorId != userId)
+                return false;
+
+            if (!isAdmin && existingBlogPost.Status == Models.Enums.PostStatus.Published)
+                return false;
+
+            _context.BlogPosts.Remove(existingBlogPost);
+            await _context.SaveChangesAsync();
+            return true;
+        }
+
         public async Task<List<BlogPostsDTO?>> DeleteBlogPost(Guid id)
         {
             var existingBlogPost = await _context.BlogPosts.FirstOrDefaultAsync(c => c.Id == id);
             if (existingBlogPost is null)
-            {
                 return null!;
-            }
 
             _context.BlogPosts.Remove(existingBlogPost);
             await _context.SaveChangesAsync();
 
             var posts = await ProjectToDto(_context.BlogPosts.OrderByDescending(x => x.PublishedDate), null).ToListAsync();
             return posts.Cast<BlogPostsDTO?>().ToList();
+        }
+
+        public async Task<IEnumerable<BlogPostsDTO>> GetMyPostsAsync(string userId, int pageSize = 10, int pageNumber = 1)
+        {
+            var pageNum = pageNumber > 0 ? pageNumber : 1;
+            var query = _context.BlogPosts
+                .Where(p => p.AuthorId == userId)
+                .OrderByDescending(p => p.UpdatedDate)
+                .Skip((pageNum - 1) * pageSize)
+                .Take(pageSize);
+
+            return await ProjectToDto(query, userId).ToListAsync();
+        }
+
+        public async Task UpdatePostStatusAsync(BlogPost post)
+        {
+            _context.BlogPosts.Update(post);
+            await _context.SaveChangesAsync();
         }
 
         public async Task<int?> IncrementViewCountAsync(Guid id)
@@ -321,7 +397,7 @@ namespace CodePulse.API.Repositories.Implementation
             }
 
             var relatedQuery = _context.BlogPosts
-                .Where(p => p.IsVisible && p.Id != currentPost.Id && p.Categories.Any(c => categoryIds.Contains(c.Id)))
+                .Where(p => p.IsVisible && p.Status == PostStatus.Published && p.Id != currentPost.Id && p.Categories.Any(c => categoryIds.Contains(c.Id)))
                 .OrderByDescending(p => p.PublishedDate)
                 .Take(count);
 
