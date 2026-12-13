@@ -12,13 +12,16 @@ namespace CodePulse.API.Controllers
     {
         private readonly IBlogPostRepository _blogPostRepository;
         private readonly ICommentRepository _commentRepository;
+        private readonly IUserProfileRepository _userProfileRepository;
 
         public BlogPostsController(
             IBlogPostRepository blogPostRepository,
-            ICommentRepository commentRepository)
+            ICommentRepository commentRepository,
+            IUserProfileRepository userProfileRepository)
         {
             _blogPostRepository = blogPostRepository;
             _commentRepository = commentRepository;
+            _userProfileRepository = userProfileRepository;
         }
 
         private string? GetCurrentUserId()
@@ -34,6 +37,9 @@ namespace CodePulse.API.Controllers
             var userId = GetCurrentUserId();
             if (string.IsNullOrEmpty(userId))
                 return Unauthorized();
+
+            var userEmail = User.FindFirstValue(ClaimTypes.Email) ?? userId;
+            await _userProfileRepository.GetOrCreateProfileAsync(userId, userEmail);
 
             var isAdmin = User.IsInRole("Writer");
             var response = await _blogPostRepository.createAsync(request, userId, isAdmin);
@@ -154,8 +160,16 @@ namespace CodePulse.API.Controllers
                 return NotFound(new { message = "Post not found" });
 
             var isAdmin = User.IsInRole("Writer");
-            if (!isAdmin && post.AuthorId != userId)
-                return Forbid("You can only edit your own posts");
+            var isOwner = string.IsNullOrEmpty(post.AuthorId) || post.AuthorId == userId;
+            if (!isOwner)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    message = isAdmin
+                        ? "Admins can only approve or reject reader-submitted posts, not edit them."
+                        : "You can only edit your own posts."
+                });
+            }
 
             var response = await _blogPostRepository.UpdateBlogPosts(id, request, isAdmin);
             return Ok(response);

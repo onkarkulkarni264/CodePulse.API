@@ -26,7 +26,7 @@ namespace CodePulse.API.Repositories.Implementation
             };
         }
 
-        private static BlogPostsDTO MapToDto(BlogPost blogPost, string? currentUserId = null)
+        private static BlogPostsDTO MapToDto(BlogPost blogPost, string? currentUserId = null, string? authorName = null)
         {
             return new BlogPostsDTO
             {
@@ -34,7 +34,7 @@ namespace CodePulse.API.Repositories.Implementation
                 Title = blogPost.Title,
                 Content = blogPost.Content,
                 FeaturedImageURL = blogPost.FeaturedImageURL,
-                Auther = string.Empty,
+                Auther = authorName ?? string.Empty,
                 AuthorId = blogPost.AuthorId,
                 Status = blogPost.Status,
                 RejectionReason = blogPost.RejectionReason,
@@ -56,7 +56,7 @@ namespace CodePulse.API.Repositories.Implementation
             };
         }
 
-        private static IQueryable<BlogPostsDTO> ProjectToDto(IQueryable<BlogPost> query, string? currentUserId)
+        private IQueryable<BlogPostsDTO> ProjectToDto(IQueryable<BlogPost> query, string? currentUserId)
         {
             return query.Select(blogPost => new BlogPostsDTO
             {
@@ -64,7 +64,10 @@ namespace CodePulse.API.Repositories.Implementation
                 Title = blogPost.Title,
                 Content = blogPost.Content,
                 FeaturedImageURL = blogPost.FeaturedImageURL,
-                Auther = string.Empty,
+                Auther = _context.AspNetUserProfiles
+                    .Where(u => u.UserId == blogPost.AuthorId)
+                    .Select(u => (u.FirstName + " " + u.LastName).Trim())
+                    .FirstOrDefault() ?? string.Empty,
                 AuthorId = blogPost.AuthorId,
                 Status = blogPost.Status,
                 RejectionReason = blogPost.RejectionReason,
@@ -135,11 +138,13 @@ namespace CodePulse.API.Repositories.Implementation
                 Content = request.Content,
                 FeaturedImageURL = request.FeaturedImageURL,
                 AuthorId = authorId,
-                IsVisible = true,
+                IsVisible = isAdmin ? request.IsVisible : true,
                 URLHandle = request.URLHandle,
                 ShortDescription = request.ShortDescription,
                 PublishedDate = DateTime.UtcNow,
-                Status = isAdmin ? PostStatus.Published : PostStatus.PendingReview,
+                Status = isAdmin
+                    ? (request.IsVisible ? PostStatus.Published : PostStatus.Draft)
+                    : PostStatus.PendingReview,
                 UpdatedDate = DateTime.UtcNow,
                 Categories = new List<Category>()
             };
@@ -158,7 +163,11 @@ namespace CodePulse.API.Repositories.Implementation
 
             await _context.BlogPosts.AddAsync(blogPost);
             await _context.SaveChangesAsync();
-            return MapToDto(blogPost);
+            var authorName = await _context.AspNetUserProfiles
+                .Where(u => u.UserId == authorId)
+                .Select(u => (u.FirstName + " " + u.LastName).Trim())
+                .FirstOrDefaultAsync();
+            return MapToDto(blogPost, authorId, authorName);
         }
 
         public async Task<IEnumerable<BlogPostsDTO>> getAllAsync(
@@ -260,7 +269,16 @@ namespace CodePulse.API.Repositories.Implementation
             existingBlogPost.URLHandle = request.URLHandle;
             existingBlogPost.ShortDescription = request.ShortDescription;
             existingBlogPost.UpdatedDate = DateTime.UtcNow;
-            if (!isAdmin && (existingBlogPost.Status == PostStatus.Published || existingBlogPost.Status == PostStatus.Rejected))
+            if (isAdmin)
+            {
+                existingBlogPost.IsVisible = request.IsVisible;
+                existingBlogPost.Status = request.IsVisible ? PostStatus.Published : PostStatus.Draft;
+                if (request.IsVisible)
+                {
+                    existingBlogPost.RejectionReason = string.Empty;
+                }
+            }
+            else if (existingBlogPost.Status == PostStatus.Published || existingBlogPost.Status == PostStatus.Rejected)
             {
                 existingBlogPost.Status = PostStatus.PendingReview;
                 existingBlogPost.RejectionReason = string.Empty;
@@ -277,7 +295,11 @@ namespace CodePulse.API.Repositories.Implementation
             }
 
             await _context.SaveChangesAsync();
-            return MapToDto(existingBlogPost);
+            var authorName = await _context.AspNetUserProfiles
+                .Where(u => u.UserId == existingBlogPost.AuthorId)
+                .Select(u => (u.FirstName + " " + u.LastName).Trim())
+                .FirstOrDefaultAsync();
+            return MapToDto(existingBlogPost, null, authorName);
         }
 
         public async Task<bool> DeleteBlogPostAsync(Guid id, string userId, bool isAdmin)

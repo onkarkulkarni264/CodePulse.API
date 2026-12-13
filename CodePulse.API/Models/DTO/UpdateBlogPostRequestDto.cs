@@ -7,6 +7,7 @@ namespace CodePulse.API.Models.DTO
         public string Content { get; set; }
         public string FeaturedImageURL { get; set; }
         public string URLHandle { get; set; }
+        public bool IsVisible { get; set; } = true;
         public Guid[] CategoryIds { get; set; }
     }
 }
